@@ -4,6 +4,8 @@ set -e
 
 TIMESTAMP=$(date +%F_%H-%M-%S)
 PANEL_UPDATE="https://github.com/pterodactyl/panel/releases/latest/download/panel.tar.gz"
+VERSION_URL="https://cdn.pterodactyl.io/releases/latest.json"
+FORCE_UPDATE=false
 WINGS_UPDATE="https://github.com/pterodactyl/wings/releases/latest/download/wings_linux_$([[ "$(uname -m)" == "x86_64" ]] && echo "amd64" || echo "arm64")"
 PANEL_PATH="/var/www/pterodactyl"
 WEBSERVER_USER="www-data"
@@ -44,6 +46,14 @@ function check_dependencies {
 }
 
 function main {
+    for arg in "$@"; do
+        case "$arg" in
+            -f|--force)
+                FORCE_UPDATE=true
+                ;;
+        esac
+    done
+
     if [[ $EUID -ne 0 ]]; then
        echo -e "${RED}* This script must be run as root.${NC}"
        exit 1
@@ -83,8 +93,29 @@ function check_panel_version {
 
     cd "$PANEL_PATH" || exit 1
     echo -e "${GREEN}* Checking Pterodactyl Panel version...${NC}"
-    CURRENT_VERSION=$(php artisan p:info | grep "Panel Version" | awk '{print $3}')
-    LATEST_VERSION=$(php artisan p:info | grep "Latest Version" | awk '{print $3}')
+
+    # Current installed version comes from the Panel itself.
+    CURRENT_VERSION=$(php artisan p:info 2>/dev/null | grep "Panel Version" | awk '{print $3}')
+
+    # Latest version is read straight from the CDN release endpoint, NOT from the
+    # Panel's cached "Latest Version" (p:info caches it for up to 60 min by
+    # default, which can falsely report the Panel as up-to-date right after a
+    # release).
+    LATEST_VERSION=$(curl -fsSL "$VERSION_URL" 2>/dev/null \
+        | grep -oP '"panel":\s*"\K[^"]+')
+
+    if [[ -z "$LATEST_VERSION" ]]; then
+        echo -e "${RED}* Could not determine the latest Panel version from $VERSION_URL.${NC}"
+        echo -e "${RED}* Falling back to the version reported by the Panel.${NC}"
+        LATEST_VERSION=$(php artisan p:info 2>/dev/null | grep "Latest Version" | awk '{print $3}')
+    fi
+
+    echo -e "* Installed: ${CURRENT_VERSION:-unknown} | Latest: ${LATEST_VERSION:-unknown}"
+
+    if [[ "$FORCE_UPDATE" == true ]]; then
+        echo -e "${GREEN}* --force specified; updating Panel regardless of version.${NC}"
+        return
+    fi
 
     if [[ "$CURRENT_VERSION" == "$LATEST_VERSION" ]] && [[ -n "$CURRENT_VERSION" ]]; then
         echo -e "${GREEN}* Panel is already up-to-date (Version: $CURRENT_VERSION). Skipping Panel update.${NC}"
@@ -160,6 +191,23 @@ function update_panel() {
 
 function update_wings() {
     if [ -f "/usr/local/bin/wings" ]; then
+      echo -e "${GREEN}* Checking Wings version...${NC}"
+
+      # Installed version, e.g. "wings vv1.13.5" -> 1.13.5
+      CURRENT_WINGS=$(/usr/local/bin/wings version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+
+      # Latest version from the same CDN endpoint, under the "wings" key.
+      LATEST_WINGS=$(curl -fsSL "$VERSION_URL" 2>/dev/null | grep -oP '"wings":\s*"\K[^"]+')
+
+      echo -e "* Installed: ${CURRENT_WINGS:-unknown} | Latest: ${LATEST_WINGS:-unknown}"
+
+      if [[ "$FORCE_UPDATE" != true ]] \
+         && [[ -n "$CURRENT_WINGS" ]] \
+         && [[ "$CURRENT_WINGS" == "$LATEST_WINGS" ]]; then
+          echo -e "${GREEN}* Wings is already up-to-date (Version: $CURRENT_WINGS). Skipping Wings update.${NC}"
+          return
+      fi
+
       echo -e "${GREEN}* Updating Wings...${NC}"
       cd "/usr/local/bin/"
       systemctl stop wings
@@ -173,7 +221,7 @@ function update_wings() {
     fi
 }
 
-main
+main "$@"
 check_panel_version
 create_backup
 update_panel
