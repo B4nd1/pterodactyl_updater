@@ -3,7 +3,7 @@ Script to easily update Pterodactyl Panel &amp; Wings
 It is not compatible with v2
 
 It follows the official update steps from the documentation as of Dec 2026.
-Tested on Ubuntu 24.04 with nginx on Dec 2026
+Tested on Ubuntu 24.04 and 26.04 with nginx on Dec 2026
 
 [Panel manual upgrade](https://docs.pterodactyl.io/v1/panel/updating)
 
